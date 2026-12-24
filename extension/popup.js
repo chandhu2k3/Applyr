@@ -105,11 +105,17 @@ async function loadPlan() {
     render();
     setVerdict("Review the fields above, then <b>Autofill</b>. I only fill fields I can answer from your profile or approved answers.");
   } catch (e) {
-    const msg = /Receiving end does not exist|Could not establish connection/i.test(String(e?.message))
-      ? "This page can't be read (restricted browser page). Open a normal web page and retry."
-      : `Could not reach the dashboard — is <code>npm run dev</code> running on localhost:3000? (${esc(String(e?.message || e))})`;
+    const raw = String(e?.message || e);
+    const msg = /Receiving end does not exist|Could not establish connection/i.test(raw)
+      ? "Reload this page (Ctrl+R), then click ApplyX again — the page was open before the extension was installed/reloaded."
+      : /Cannot access a chrome|chrome:\/\//i.test(raw)
+        ? "Chrome blocks extensions on this page. Open a normal website (http/https) and try again."
+        : `Could not reach the dashboard at localhost:3000 — start the engine with <code>npm run dev</code>, then retry. (${esc(raw)})`;
     $("formTitle").textContent = "Couldn't read this page";
     $("formMeta").textContent = "";
+    $("chips").innerHTML = "";
+    $("cta").disabled = true;
+    $("cta").textContent = "Nothing to autofill";
     setVerdict(msg, "err");
   }
 }
