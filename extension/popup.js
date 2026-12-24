@@ -29,6 +29,13 @@ async function sendToTab(msg) {
   return chrome.tabs.sendMessage(tabId, msg);
 }
 
+function updateCost(ai) {
+  if (!ai) return;
+  $("cost").textContent = ai.used
+    ? `AI: ${ai.calls} call${ai.calls > 1 ? "s" : ""} · ${ai.provider}`
+    : "0 AI calls · deterministic";
+}
+
 function setVerdict(html, cls = "muted") {
   $("verdict").innerHTML = `<span class="${cls}">${html}</span>`;
 }
@@ -40,10 +47,11 @@ function needsItems() {
 
 function render() {
   const c = plan.counts;
+  const needs = needsItems();
+  const needsReal = needs.filter((it) => it.source !== "manual").length;
   const ch = [];
   ch.push(`<span class="chip auto">${c.auto} ready</span>`);
-  if (c.unknown + failed.size > 0) ch.push(`<span class="chip need">${Math.max(c.unknown, failed.size) + (c.unknown ? 0 : 0)} needs you</span>`);
-  if (c.sensitive) ch.push(`<span class="chip sens">${c.sensitive} sensitive</span>`);
+  if (needsReal > 0) ch.push(`<span class="chip need">${needsReal} needs you</span>`);
   if (c.manual) ch.push(`<span class="chip manual">${c.manual} manual</span>`);
   $("chips").innerHTML = ch.join("");
 
@@ -53,7 +61,6 @@ function render() {
   cta.className = "";
   cta.textContent = fillable.length > 0 ? `Autofill ${fillable.length} field${fillable.length > 1 ? "s" : ""}` : "Nothing to autofill yet";
 
-  const needs = needsItems();
   renderNeeds(needs);
 }
 
@@ -100,7 +107,9 @@ async function loadPlan() {
     }
     $("formTitle").textContent = ext.title || "Untitled page";
     $("formMeta").textContent = `${fields.length} field${fields.length > 1 ? "s" : ""} found · ${new URL(ext.url).hostname}`;
-    plan = (await api("/forms/plan", { url: ext.url, title: ext.title, fields })).plan;
+    const planResp = await api("/forms/plan", { url: ext.url, title: ext.title, fields });
+    plan = planResp.plan;
+    updateCost(planResp.ai);
     failed.clear();
     render();
     setVerdict("Review the fields above, then <b>Autofill</b>. I only fill fields I can answer from your profile or approved answers.");
@@ -172,11 +181,12 @@ async function saveAndFill() {
     }
     msg.textContent = `Saved ${saved} answer${saved > 1 ? "s" : ""}. Re-checking the form…`;
     // Re-plan with the same fields (values now come from profile / answer bank).
-    plan = (await api("/forms/plan", { url: pageInfo.url, title: pageInfo.title, fields })).plan;
+    const replan = await api("/forms/plan", { url: pageInfo.url, title: pageInfo.title, fields });
+    plan = replan.plan;
+    updateCost(replan.ai);
     failed.clear();
     render();
-    const toFill = plan.items.filter((it) => it.value !== null && it.source !== "manual" && needsItems().some((n) => n.id === it.id));
-    const items = toFill.length > 0 ? toFill : plan.items.filter((it) => it.value !== null && it.source !== "manual");
+    const items = plan.items.filter((it) => it.value !== null && it.source !== "manual");
     const res = await sendToTab({ type: "APPLY_PLAN", items });
     const results = res?.results ?? {};
     const still = [];

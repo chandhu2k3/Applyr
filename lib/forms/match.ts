@@ -164,57 +164,89 @@ function answerBankEntry(label: string, hints: string[] | undefined, bank: Answe
   return null;
 }
 
-/** Build the full plan for extracted fields against profile + answer bank. */
-export function planFields(fields: ExtractedField[], profile: Record<string, string>, bank: AnswerEntry[]): FormPlan {
-  const items: PlanItem[] = [];
-  for (const f of fields) {
-    const label = (f.label || f.placeholder || f.name || "(unlabeled field)").trim().slice(0, 240);
-    const base: Omit<PlanItem, "semanticKey" | "value" | "source" | "confidence" | "reason"> = {
-      id: f.id, label, required: Boolean(f.required), kind: f.kind, ...(f.options ? { options: f.options } : {}),
-    };
+type FieldIdentity = Pick<ExtractedField, "label" | "hints" | "placeholder" | "name">;
 
-    // Documents cannot be auto-attached from the extension yet → manual.
-    if (f.kind === "file") {
-      const match = matchCatalog(f);
-      if (match && (match.field.key === "resume" || match.field.key === "coverLetter")) {
-        items.push({ ...base, semanticKey: match.field.key, value: null, source: "manual", confidence: match.confidence, reason: "Attach this file yourself for now (auto-upload comes with the job-application flow)." });
-        continue;
-      }
-      items.push({ ...base, semanticKey: null, value: null, source: "manual", confidence: 0, reason: "File upload — attach manually." });
-      continue;
-    }
+export function fieldFullText(f: FieldIdentity): string {
+  return [f.label ?? "", ...(f.hints ?? []), f.placeholder ?? "", f.name ?? ""].join(" | ");
+}
 
-    const match = matchCatalog(f);
-    if (match) {
-      const key = match.field.key;
-      const sensitive = SENSITIVE_KEYS.has(key);
-      const bankHit = answerBankEntry(label, f.hints, bank);
-      if (sensitive) {
-        if (bankHit) { items.push({ ...base, semanticKey: key, value: bankHit.answer, source: "answer_bank", confidence: 0.9, reason: `approved bank: ${bankHit.pattern}` }); continue; }
-        items.push({ ...base, semanticKey: key, value: null, source: "sensitive", confidence: match.confidence, reason: "Sensitive — never guessed. Answer once and I'll remember it." });
-        continue;
-      }
-      const profileValue = (profile[key] ?? "").trim();
-      if (profileValue) {
-        items.push({ ...base, semanticKey: key, value: profileValue, source: "profile", confidence: match.confidence, reason: match.reason });
-        continue;
-      }
-      if (bankHit) {
-        items.push({ ...base, semanticKey: key, value: bankHit.answer, source: "answer_bank", confidence: Math.max(match.confidence, 0.9), reason: `approved bank: ${bankHit.pattern}` });
-        continue;
-      }
-      items.push({ ...base, semanticKey: key, value: null, source: "unknown", confidence: match.confidence, missingProfile: true, reason: `Recognized as ${match.field.label}, but your profile has no value yet.` });
-      continue;
-    }
+/**
+ * Central safety gate for any semantic key → field assignment, including ones
+ * proposed by AI: someone else's details are never the candidate's, and
+ * context exclusions (target company, current salary…) always win.
+ */
+export function keyAllowedForField(key: string, f: FieldIdentity): boolean {
+  if (!catalogByKey(key)) return false;
+  const full = fieldFullText(f);
+  if (OTHER_PERSON_PATTERNS.some((re) => re.test(full))) return false;
+  const rules = EXCLUDE_CONTEXT[key];
+  if (rules && rules.some((re) => re.test(full))) return false;
+  return true;
+}
 
-    const bankHit = answerBankEntry(label, f.hints, bank);
-    if (bankHit) {
-      items.push({ ...base, semanticKey: null, value: bankHit.answer, source: "answer_bank", confidence: 0.85, reason: `approved bank: ${bankHit.pattern}` });
-      continue;
+function baseFor(f: ExtractedField): Pick<PlanItem, "id" | "label" | "required" | "kind" | "options"> {
+  const label = (f.label || f.placeholder || f.name || "(unlabeled field)").trim().slice(0, 240);
+  return { id: f.id, label, required: Boolean(f.required), kind: f.kind, ...(f.options ? { options: f.options } : {}) };
+}
+
+/**
+ * Build the trusted plan item for a catalog key: profile → approved bank →
+ * needs-you. Sensitive keys are bank-only; file inputs are manual.
+ */
+export function buildCatalogPlanItem(
+  f: ExtractedField,
+  key: string,
+  profile: Record<string, string>,
+  bank: AnswerEntry[],
+  opts: { confidence?: number; reason?: string } = {}
+): PlanItem | null {
+  const c = catalogByKey(key);
+  if (!c) return null;
+  const base = baseFor(f);
+  const confidence = opts.confidence ?? 0.9;
+  const provenance = opts.reason ? `${opts.reason} · ` : "";
+
+  if (f.kind === "file") {
+    if (key === "resume" || key === "coverLetter") {
+      return { ...base, semanticKey: key, value: null, source: "manual", confidence, reason: "Attach this file yourself for now (auto-upload comes with the job-application flow)." };
     }
-    items.push({ ...base, semanticKey: null, value: null, source: "unknown", confidence: 0, reason: "Not recognized yet — tell me once and I'll remember." });
+    return { ...base, semanticKey: null, value: null, source: "manual", confidence: 0, reason: "File upload — attach manually." };
   }
 
+  const bankHit = answerBankEntry(base.label, f.hints, bank);
+  if (SENSITIVE_KEYS.has(key)) {
+    if (bankHit) return { ...base, semanticKey: key, value: bankHit.answer, source: "answer_bank", confidence: 0.9, reason: `${provenance}approved bank: ${bankHit.pattern}` };
+    return { ...base, semanticKey: key, value: null, source: "sensitive", confidence, reason: "Sensitive — never guessed. Answer once and I'll remember it." };
+  }
+  const profileValue = (profile[key] ?? "").trim();
+  if (profileValue) {
+    return { ...base, semanticKey: key, value: profileValue, source: "profile", confidence, reason: `${provenance}${opts.reason ?? `matched ${c.label}`}` };
+  }
+  if (bankHit) {
+    return { ...base, semanticKey: key, value: bankHit.answer, source: "answer_bank", confidence: Math.max(confidence, 0.9), reason: `${provenance}approved bank: ${bankHit.pattern}` };
+  }
+  return { ...base, semanticKey: key, value: null, source: "unknown", confidence, missingProfile: true, reason: `Recognized as ${c.label}, but your profile has no value yet.` };
+}
+
+/** Build one plan item from scratch (catalog → bank → unknown). */
+export function buildPlanItem(f: ExtractedField, profile: Record<string, string>, bank: AnswerEntry[]): PlanItem {
+  const match = matchCatalog(f);
+  if (match) {
+    return buildCatalogPlanItem(f, match.field.key, profile, bank, { confidence: match.confidence, reason: match.reason })!;
+  }
+  const base = baseFor(f);
+  if (f.kind === "file") {
+    return { ...base, semanticKey: null, value: null, source: "manual", confidence: 0, reason: "File upload — attach manually." };
+  }
+  const bankHit = answerBankEntry(base.label, f.hints, bank);
+  if (bankHit) {
+    return { ...base, semanticKey: null, value: bankHit.answer, source: "answer_bank", confidence: 0.85, reason: `approved bank: ${bankHit.pattern}` };
+  }
+  return { ...base, semanticKey: null, value: null, source: "unknown", confidence: 0, reason: "Not recognized yet — tell me once and I'll remember." };
+}
+
+/** Recalculate counts after any plan mutation. */
+export function summarizePlan(items: PlanItem[]): FormPlan {
   const counts = { total: items.length, auto: 0, unknown: 0, sensitive: 0, manual: 0 };
   for (const it of items) {
     if (it.value && (it.source === "profile" || it.source === "answer_bank")) counts.auto++;
@@ -223,6 +255,11 @@ export function planFields(fields: ExtractedField[], profile: Record<string, str
     else counts.unknown++;
   }
   return { items, counts };
+}
+
+/** Build the full plan for extracted fields against profile + answer bank. */
+export function planFields(fields: ExtractedField[], profile: Record<string, string>, bank: AnswerEntry[]): FormPlan {
+  return summarizePlan(fields.map((f) => buildPlanItem(f, profile, bank)));
 }
 
 /** Profile keys surfaced in the profile UI — learned values go here. */

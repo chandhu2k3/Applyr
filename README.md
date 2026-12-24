@@ -17,6 +17,9 @@
 5. `POST /api/forms/learn` routes the value: core profile fields (`PROFILE_KEYS`) → profile; everything else → approved answer-bank entry keyed by the field label. **One answer = remembered forever.**
 6. `extension/background.js` relays learn events from content scripts to the local dashboard.
 
+### Dynamic understanding + optional AI agent
+`agents/form-agent.ts` wraps the deterministic planner. The AI provider is called only for (a) unrecognized field labels → classify into the fixed catalog, or (b) low-confidence fuzzy matches → independent verification. Guarantees: the model can only return a catalog key (never a value); responses are Zod-validated (invalid → deterministic plan kept); human-data guards (other-person fields, context exclusions, sensitive bank-only) are re-applied after the model; prompts contain field labels only, never profile values or secrets. Configure free local AI with `OLLAMA_MODEL=llama3.2`, or cloud via `OPENAI_API_KEY` (+ optional `OPENAI_MODEL`, `OPENAI_BASE_URL`). Both empty → 0 AI calls, deterministic only. The popup footer shows `AI: N calls · provider` when the agent is used.
+
 ### Try it
 - Load `extension/` unpacked at `chrome://extensions` (Developer mode → Load unpacked → reload button after updates).
 - Start the dashboard: `npm run dev` → http://localhost:3000

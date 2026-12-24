@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchCatalog, planFields, isProfileLearnable, PROFILE_KEYS, type ExtractedField } from "@/lib/forms/match";
+import { patternMatches } from "@/agents/answer-matcher";
 
 const BANK = [
   { pattern: "Expected CTC", answer: "12 LPA", category: "PREFERENCE" as const, approved: true },
@@ -90,6 +91,24 @@ describe("planFields — profile, bank, needs-you", () => {
     expect(plan.counts.manual).toBe(1); // resume file
     expect(plan.counts.unknown).toBe(3); // lastName gap + dinosaur + emergency contact
     expect(plan.counts.auto + plan.counts.manual + plan.counts.unknown + plan.counts.sensitive).toBe(10);
+  });
+});
+
+describe("answer-pattern matching — no false positives on generic words", () => {
+  it("does NOT cross-match questions sharing what/your", () => {
+    expect(patternMatches("What is your favourite dinosaur?", "What is your gender?")).toBe(false);
+    expect(patternMatches("What is your gender?", "What is your favourite dinosaur?")).toBe(false);
+    expect(patternMatches("Expected salary", "What is your notice period?")).toBe(false);
+    expect(patternMatches("Years of experience", "What is your gender?")).toBe(false);
+  });
+  it("still matches real paraphrases", () => {
+    expect(patternMatches("What is your favourite dinosaur?", "What is your favourite dinosaur?")).toBe(true);
+    expect(patternMatches("authorized to work", "Are you legally authorized to work in India?")).toBe(true);
+    expect(patternMatches("work authorization", "Are you authorized to work?")).toBe(true);
+    expect(patternMatches("require sponsorship", "Will you require visa sponsorship?")).toBe(true);
+    expect(patternMatches("Expected CTC", "Expected CTC (LPA)?")).toBe(true);
+    expect(patternMatches("willing to relocate", "Are you open to relocation?")).toBe(true);
+    expect(patternMatches("gender", "What is your gender?")).toBe(true);
   });
 });
 

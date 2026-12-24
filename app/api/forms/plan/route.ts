@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getStore } from "@/lib/db";
-import { planFields } from "@/lib/forms/match";
+import { planFormSmart } from "@/agents/form-agent";
+import { getAIProvider } from "@/lib/ai/provider";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +26,8 @@ const Body = z.object({
   fields: z.array(ExtractedFieldSchema).max(300),
 });
 
-// POST fields extracted by the extension → semantic plan (what each field
-// means, what trusted value fills it, and what still needs the user).
+// POST fields extracted by the extension → semantic plan.
+// Deterministic first; AI only for ambiguous labels / weak matches.
 export async function POST(req: Request) {
   try {
     const parsed = Body.safeParse(await req.json());
@@ -34,8 +35,8 @@ export async function POST(req: Request) {
     const store = await getStore();
     const [profile, answers] = await Promise.all([store.getProfile(), store.listAnswers()]);
     const bank = answers.map((a) => ({ pattern: a.pattern, answer: a.answer, category: a.category as "FACTUAL", approved: a.approved }));
-    const plan = planFields(parsed.data.fields, profile, bank);
-    return NextResponse.json({ ok: true, url: parsed.data.url ?? "", title: parsed.data.title ?? "", plan });
+    const { plan, ai } = await planFormSmart(parsed.data.fields, profile, bank, getAIProvider());
+    return NextResponse.json({ ok: true, url: parsed.data.url ?? "", title: parsed.data.title ?? "", plan, ai });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "plan failed" }, { status: 500 });
   }
