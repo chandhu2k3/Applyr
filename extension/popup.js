@@ -1,194 +1,204 @@
-// ApplyX popup — Jobright-style side-panel UX over our deterministic pipeline.
-// Flow: Analyze (page + dashboard context → /api/analyze) → Autofill & Apply
-// (POST /api/apply runs the local pipeline async; we poll the run to verdict).
+// ApplyX popup — universal form autofill.
+// Flow: EXTRACT_FIELDS (content) → POST /api/forms/plan → Autofill (APPLY_PLAN)
+// → anything unfilled is "Needs you" → user answers → POST /api/forms/learn
+// → re-plan → fill. Every answer the user types on a flagged page field is
+// learned via the background worker too.
 const API = "http://localhost:3000/api";
 const $ = (id) => document.getElementById(id);
+
+let tabId = null;
+let fields = [];
+let pageInfo = { url: "", title: "" };
+let plan = null;
+let failed = new Map();
 
 function openDash(path = "") {
   chrome.tabs.create({ url: `http://localhost:3000${path}` });
 }
-$("gear").onclick = () => openDash("/settings");
+$("gear").onclick = () => openDash("/profile");
 $("openDash").onclick = (e) => { e.preventDefault(); openDash(); };
-$("openProfile").onclick = (e) => { e.preventDefault(); openDash("/profile"); };
-$("openResumes").onclick = (e) => { e.preventDefault(); openDash("/resumes"); };
 
-function setStep(id, state, label) {
-  const el = $(id);
-  el.className = state;
-  el.textContent = `${state === "done" ? "✓" : state === "act" ? "⟳" : "○"} ${label}`;
-}
-function resetSteps() {
-  ["s-job", "s-resume", "s-fields", "s-valid", "s-sub"].forEach((id) => setStep(id, "", $(id).textContent.slice(2)));
+async function api(path, body) {
+  const r = await fetch(`${API}${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || `dashboard error ${r.status}`);
+  return d;
 }
 
-async function dashboard(path) {
-  const r = await fetch(`${API}${path}`);
-  if (!r.ok) throw new Error("Start the dashboard first: npm run dev");
-  return r.json();
+async function sendToTab(msg) {
+  return chrome.tabs.sendMessage(tabId, msg);
 }
 
-let mode = "analyze"; // analyze → apply → polling
-let lastTabUrl = "";
-
-function showJobCard(out, page) {
-  $("jobEmpty").style.display = "none";
-  $("jobCard").style.display = "block";
-  $("jTitle").textContent = out.job.title || page.title || "Unknown role";
-  $("jMeta").textContent = `${out.job.company || "Unknown company"} · ${out.job.location || "anywhere"}`;
-  $("jPlat").textContent = out.page.platform;
-  $("jScore").textContent = out.match ? `${Math.round(Math.min(out.match.confidence, out.job.confidence) * 100)}%` : "—";
-  $("jResume").textContent = out.resume ? out.resume.resumeId : "—";
+function setVerdict(html, cls = "muted") {
+  $("verdict").innerHTML = `<span class="${cls}">${html}</span>`;
 }
 
-async function pollRun(runId, verdict, tabUrl) {
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 3000));
-    try {
-      const d = await dashboard("/runs");
-      const run = (d.runs ?? []).find((x) => x.id === runId);
-      if (run && ["done", "blocked", "failed"].includes(run.status)) {
-        const last = run.events?.[run.events.length - 1];
-        setStep("s-sub", run.status === "done" ? "done" : "", "Submission");
-        if (run.status === "done") {
-          verdict.innerHTML = `<span class="ok">✓ Application submitted — verified.\n${last?.msg ?? ""}\nSee Applications in the dashboard.</span>`;
-        } else {
-          verdict.innerHTML = `<span class="err">■ Paused (${run.stage}): ${(last?.msg ?? "").slice(0, 220)}\nRecorded — help below, then retry.</span>`;
-          showNeedsYou(tabUrl);
-        }
-        $("cta").disabled = false;
-        $("cta").textContent = "Analyze this page";
-        mode = "analyze";
-        return;
-      }
-    } catch { /* keep polling */ }
-  }
-  verdict.innerHTML = `<span class="err">Still running — follow it in Agent Runs.</span>`;
-  $("cta").disabled = false;
-  $("cta").textContent = "Analyze this page";
-  mode = "analyze";
+function needsItems() {
+  if (!plan) return [];
+  return plan.items.filter((it) => it.source === "manual" || it.value === null || failed.has(it.id));
 }
 
-// Needs-you handoff: fetch the recorded BLOCKED application for this URL,
-// render its missing questions + profile gaps as inputs, save, retry.
-async function showNeedsYou(tabUrl) {
+function render() {
+  const c = plan.counts;
+  const ch = [];
+  ch.push(`<span class="chip auto">${c.auto} ready</span>`);
+  if (c.unknown + failed.size > 0) ch.push(`<span class="chip need">${Math.max(c.unknown, failed.size) + (c.unknown ? 0 : 0)} needs you</span>`);
+  if (c.sensitive) ch.push(`<span class="chip sens">${c.sensitive} sensitive</span>`);
+  if (c.manual) ch.push(`<span class="chip manual">${c.manual} manual</span>`);
+  $("chips").innerHTML = ch.join("");
+
+  const fillable = plan.items.filter((it) => it.value !== null && it.source !== "manual");
+  const cta = $("cta");
+  cta.disabled = fillable.length === 0;
+  cta.className = "";
+  cta.textContent = fillable.length > 0 ? `Autofill ${fillable.length} field${fillable.length > 1 ? "s" : ""}` : "Nothing to autofill yet";
+
+  const needs = needsItems();
+  renderNeeds(needs);
+}
+
+function renderNeeds(needs) {
   const card = $("needCard"), body = $("needBody");
-  card.style.display = "none";
+  if (needs.length === 0) { card.style.display = "none"; return; }
+  card.style.display = "block";
+  $("needCount").textContent = `${needs.length} field${needs.length > 1 ? "s" : ""}`;
   body.innerHTML = "";
-  $("needMsg").textContent = "";
-  try {
-    const d = await dashboard("/applications");
-    const app = (d.applications ?? []).find((a) => a.url === tabUrl && a.status === "BLOCKED");
-    if (!app) return;
-    const qs = app.missingQuestions ?? [];
-    const pf = app.missingProfile ?? [];
-    if (!qs.length && !pf.length) return;
-    for (const f of pf) {
-      body.insertAdjacentHTML("beforeend", `<label><span class="tag">PROFILE · ${f}</span><input data-p="${f}" placeholder="Your ${f} (saved to profile)" /></label>`);
+  for (const it of needs) {
+    if (it.source === "manual") {
+      body.insertAdjacentHTML("beforeend", `<div class="manual">${esc(it.label)} — ${esc(it.reason || "attach manually")}</div>`);
+      continue;
     }
-    for (const q of qs) {
-      body.insertAdjacentHTML("beforeend", `<label><span class="tag">QUESTION</span><span>${q}</span><input data-q="${q.replace(/"/g, "&quot;")}" placeholder="Your answer (saved to bank)" /></label>`);
-    }
-    card.style.display = "block";
-    $("needSave").onclick = async () => {
-      $("needMsg").textContent = "Saving…";
-      const prof = {};
-      body.querySelectorAll("[data-p]").forEach((el) => { if (el.value.trim()) prof[el.dataset.p] = el.value.trim().slice(0, 2000); });
-      if (Object.keys(prof).length) {
-        await fetch(`${API}/profile`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ profile: prof }) });
-      }
-      for (const el of body.querySelectorAll("[data-q]")) {
-        if (!el.value.trim()) continue;
-        await fetch(`${API}/answers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pattern: el.dataset.q.slice(0, 200), answer: el.value.trim().slice(0, 2000), category: "FACTUAL", approved: true }) });
-      }
-      $("needMsg").textContent = "Saved — hit Retry application.";
-    };
-    $("needRetry").onclick = async () => {
-      $("needMsg").textContent = "Retrying…";
-      const r = await fetch(`${API}/apply`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: tabUrl }) });
-      const out = await r.json();
-      if (r.status === 202 && out.runId) {
-        card.style.display = "none";
-        $("verdict").innerHTML = `<span class="muted">Retry running…</span>`;
-        pollRun(out.runId, $("verdict"), tabUrl);
-      } else $("needMsg").textContent = `Failed: ${out.error ?? "error"}`;
-    };
-  } catch { /* dashboard unreachable — verdict text already explains */ }
+    const tag = it.source === "sensitive" ? "SENSITIVE · NEVER GUESSED" : it.missingProfile ? `PROFILE GAP · ${it.semanticKey || ""}` : failed.has(it.id) ? `COULD NOT FILL${failed.get(it.id) ? " · " + failed.get(it.id) : ""}` : "NOT RECOGNIZED YET";
+    const kind = it.kind;
+    const safeLabel = esc(it.label);
+    body.insertAdjacentHTML(
+      "beforeend",
+      `<label><span class="tag">${esc(tag)}</span><span>${safeLabel}</span><input data-id="${esc(it.id)}" placeholder="${it.source === "sensitive" ? "Answer once — stored as approved answer" : "Type your answer"}" ${kind === "checkbox" ? 'placeholder="Yes / No"' : ""} /></label>`
+    );
+  }
 }
 
-$("cta").onclick = async () => {
-  const cta = $("cta"), verdict = $("verdict");
-  if (mode === "apply") {
-    // User confirmed: run the local pipeline async, poll to verdict.
-    cta.disabled = true;
-    cta.textContent = "Applying… (local browser)";
-    setStep("s-sub", "act", "Submission");
-    verdict.innerHTML = `<span class="muted">Local browser is filling the form — you can keep browsing. Do not close the dashboard server.</span>`;
-    try {
-      const r = await fetch(`${API}/apply`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: lastTabUrl }) });
-      const d = await r.json();
-      if (r.status !== 202 || !d.runId) throw new Error(d.error || "apply failed to start");
-      mode = "polling";
-      pollRun(d.runId, verdict, lastTabUrl);
-    } catch (e) {
-      verdict.innerHTML = `<span class="err">■ Could not start: ${e.message}</span>`;
-      cta.disabled = false;
-      cta.textContent = "Autofill & Apply";
-    }
-    return;
-  }
-  if (mode === "polling") return;
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
 
-  // ANALYZE
-  cta.disabled = true;
-  cta.classList.remove("blocked");
-  cta.textContent = "Analyzing…";
-  $("needCard").style.display = "none";
-  $("steps").style.display = "grid";
-  resetSteps();
+async function loadPlan() {
+  setVerdict("Reading form…");
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    lastTabUrl = tab.url;
-    const page = await chrome.tabs.sendMessage(tab.id, { type: "APPLY_AGENT_ANALYZE" });
-    setStep("s-job", "act", "Job identified");
-    const [prof, res, pol] = await Promise.all([
-      dashboard("/profile").catch(() => ({ profile: {} })),
-      dashboard("/resumes").catch(() => ({ resumes: [] })),
-      dashboard("/policy").catch(() => ({ policy: {} })),
-    ]);
-    const profile = prof.profile ?? {};
-    const resumes = (res.resumes ?? []).map((r) => ({ id: r.id, roleFamily: r.roleFamily, active: r.active, isDefault: r.isDefault, keywords: r.keywords ?? [] }));
-    const skills = (profile.skills ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const got = Object.values(profile).filter(Boolean).length;
-    $("profLine").textContent = `${got} fields · ${skills.length} skills — trusted data only`;
-    $("resLine").textContent = resumes.length ? resumes.map((r) => `${r.roleFamily}${r.isDefault ? " ★" : ""}`).join(" · ") : "No resumes yet — upload one first";
-
-    const res2 = await fetch(`${API}/analyze`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...page, skills, experienceYears: Number(profile.experienceYears ?? 0), resumes, policy: pol.policy ?? {} }),
-    });
-    const out = await res2.json();
-    if (!out.ok) throw Object.assign(new Error(out.reason || out.stage || "blocked"), { out });
-
-    showJobCard(out, page);
-    ["s-job", "s-resume", "s-fields", "s-valid"].forEach((id) => setStep(id, "done", $(id).textContent.slice(2)));
-    setStep("s-sub", "", "Submission");
-    cta.disabled = false;
-    cta.textContent = "Autofill & Apply";
-    mode = "apply";
-    verdict.innerHTML = `<span class="ok">✓ ${out.job.title}\nResume: ${out.resume.resumeId} (${out.resume.confidence})\nValidation preview: ${out.page.unmappedRequired.length ? "blocked: " + out.page.unmappedRequired.join(", ") : "all required fields mapped"}\nClick Apply to run the local browser.</span>`;
-    $("cost").textContent = "0 AI calls · deterministic";
-  } catch (e) {
-    const out = e.out;
-    cta.disabled = false;
-    cta.textContent = "Analyze this page";
-    if (out?.decision === "SKIP") {
-      if (out?.job) showJobCard(out, {});
-      verdict.innerHTML = `<span class="muted">○ Skipped — weak fit, recorded quietly.\n${(out?.match?.reasons ?? []).join(" · ")}\nNothing was filled. Nothing was submitted.</span>`;
+    const ext = await sendToTab({ type: "EXTRACT_FIELDS" });
+    fields = ext?.fields ?? [];
+    pageInfo = { url: ext?.url ?? "", title: ext?.title ?? "" };
+    if (fields.length === 0) {
+      $("formTitle").textContent = "No form fields found here";
+      $("formMeta").textContent = "Open a page with a form, then click the ApplyX icon again.";
+      $("chips").innerHTML = "";
+      $("cta").disabled = true;
+      $("cta").textContent = "Nothing to autofill";
+      $("needCard").style.display = "none";
+      setVerdict("Nothing on this page looks like a form field (inputs, selects, textareas).");
       return;
     }
-    cta.classList.add("blocked");
-    if (out?.job) showJobCard(out, {});
-    const why = out?.page?.unmappedRequired?.length ? `Unknown required: ${out.page.unmappedRequired.join(", ")}` : (out?.match?.reasons ?? []).join(" · ") || e.message;
-    verdict.innerHTML = `<span class="err">■ Paused — ${e.message}\n${why}\nNothing was filled. Nothing was submitted.</span>`;
+    $("formTitle").textContent = ext.title || "Untitled page";
+    $("formMeta").textContent = `${fields.length} field${fields.length > 1 ? "s" : ""} found · ${new URL(ext.url).hostname}`;
+    plan = await api("/forms/plan", { url: ext.url, title: ext.title, fields });
+    failed.clear();
+    render();
+    setVerdict("Review the fields above, then <b>Autofill</b>. I only fill fields I can answer from your profile or approved answers.");
+  } catch (e) {
+    const msg = /Receiving end does not exist|Could not establish connection/i.test(String(e?.message))
+      ? "This page can't be read (restricted browser page). Open a normal web page and retry."
+      : `Could not reach the dashboard — is <code>npm run dev</code> running on localhost:3000? (${esc(String(e?.message || e))})`;
+    $("formTitle").textContent = "Couldn't read this page";
+    $("formMeta").textContent = "";
+    setVerdict(msg, "err");
   }
-};
+}
+
+async function autofill() {
+  if (!plan) return;
+  const items = plan.items.filter((it) => it.value !== null && it.source !== "manual");
+  if (items.length === 0) return;
+  const cta = $("cta");
+  cta.disabled = true;
+  cta.textContent = "Filling…";
+  try {
+    const res = await sendToTab({ type: "APPLY_PLAN", items });
+    const results = res?.results ?? {};
+    failed.set && failed.clear();
+    for (const it of items) {
+      const r = results[it.id];
+      if (r && !r.ok) failed.set(it.id, r.reason || "could not fill");
+    }
+    const okCount = items.filter((it) => results[it.id]?.ok).length;
+    render();
+    const needs = needsItems();
+    setVerdict(
+      needs.length === 0
+        ? `<span class="ok">✓ Filled ${okCount} field${okCount > 1 ? "s" : ""}. Nothing else needed on this form.</span>`
+        : `✓ Filled ${okCount} field${okCount > 1 ? "s" : ""}. <b>${needs.length}</b> still need${needs.length === 1 ? "s" : ""} you — fill ${needs.length === 1 ? "it" : "them"} below and I'll remember.`
+    );
+  } catch (e) {
+    setVerdict(`Fill failed: ${esc(String(e?.message || e))}`, "err");
+    render();
+  }
+}
+
+async function saveAndFill() {
+  const msg = $("needMsg");
+  const body = $("needBody");
+  const entries = [];
+  body.querySelectorAll("input[data-id]").forEach((inp) => {
+    const v = inp.value.trim();
+    if (!v) return;
+    const item = plan.items.find((i) => i.id === inp.dataset.id);
+    if (item) entries.push({ item, value: v });
+  });
+  if (entries.length === 0) { msg.textContent = "Type at least one answer first."; return; }
+  $("needSave").disabled = true;
+  msg.textContent = "Saving your answers…";
+  let saved = 0;
+  try {
+    for (const { item, value } of entries) {
+      await api("/forms/learn", { label: item.label, value, semanticKey: item.semanticKey ?? null, kind: item.kind, url: pageInfo.url });
+      saved++;
+    }
+    msg.textContent = `Saved ${saved} answer${saved > 1 ? "s" : ""}. Re-checking the form…`;
+    // Re-plan with the same fields (values now come from profile / answer bank).
+    plan = await api("/forms/plan", { url: pageInfo.url, title: pageInfo.title, fields });
+    failed.clear();
+    render();
+    const toFill = plan.items.filter((it) => it.value !== null && it.source !== "manual" && needsItems().some((n) => n.id === it.id));
+    const items = toFill.length > 0 ? toFill : plan.items.filter((it) => it.value !== null && it.source !== "manual");
+    const res = await sendToTab({ type: "APPLY_PLAN", items });
+    const results = res?.results ?? {};
+    const still = [];
+    for (const [id, r] of Object.entries(results)) if (!r.ok) { failed.set(id, r.reason || "could not fill"); still.push(id); }
+    render();
+    const remaining = needsItems();
+    msg.textContent = "";
+    setVerdict(
+      remaining.length === 0
+        ? `<span class="ok">✓ Learned ${saved} answer${saved > 1 ? "s" : ""} and filled the form. Next time it fills itself.</span>`
+        : `Learned ${saved}. ${remaining.length} field${remaining.length > 1 ? "s" : ""} still need${remaining.length === 1 ? "s" : ""} you.`
+    );
+  } catch (e) {
+    msg.textContent = `Could not save: ${String(e?.message || e)}`;
+  } finally {
+    $("needSave").disabled = false;
+  }
+}
+
+$("cta").onclick = autofill;
+$("needSave").onclick = saveAndFill;
+
+(async function init() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    tabId = tab.id;
+    await loadPlan();
+  } catch (e) {
+    setVerdict(`Couldn't connect to this tab: ${esc(String(e?.message || e))}`, "err");
+  }
+  // Re-read if the user comes back to the popup after editing the page.
+  window.addEventListener("focus", () => { if (tabId && fields.length === 0) loadPlan(); });
+})();

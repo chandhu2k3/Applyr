@@ -24,7 +24,7 @@ function contentWords(s: string): string[] {
 
 // Hit when a meaningful pattern word appears in the question or vice versa
 // ("work authorization" ↔ "Are you authorized to work?" via "work").
-function patternMatches(pattern: string, question: string): boolean {
+export function patternMatches(pattern: string, question: string): boolean {
   const q = normalize(question);
   const p = normalize(pattern);
   if (!p) return false;

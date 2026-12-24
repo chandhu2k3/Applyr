@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Apply with Agent (V1)",
-  "version": "0.1.0",
-  "description": "Local-first Apply with Agent — analyzes current page, fills with trusted data only.",
+  "name": "ApplyX — Autofill Agent",
+  "version": "0.2.0",
+  "description": "Reads any form, understands fields, fills with trusted profile data, flags what it doesn't know, and learns your answer.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
-  "action": { "default_popup": "popup.html", "default_title": "🤖 Apply with Agent" },
+  "action": { "default_popup": "popup.html", "default_title": "ApplyX — Autofill this form" },
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle" }

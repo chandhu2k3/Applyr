@@ -1,7 +1,7 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}
-body{width:368px;margin:0;font:13px Geist,system-ui,-apple-system;color:#090D16;background:#F8FAFC}
+body{width:372px;margin:0;font:13px Geist,system-ui,-apple-system,sans-serif;color:#090D16;background:#F8FAFC}
 header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid #E2E8F0}
 .logo{width:26px;height:26px;border-radius:6px;background:#0F172A;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px}
 .ready{margin-left:auto;display:flex;align-items:center;gap:6px;font:11px 'JetBrains Mono',monospace;color:#059669}
@@ -9,74 +9,54 @@ header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#fff
 .gear{border:0;background:none;cursor:pointer;font-size:15px;color:#64748B}
 main{padding:12px 14px;display:grid;gap:10px}
 .card{background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:12px}
-.job h2{margin:0 0 2px;font-size:16px;letter-spacing:-.01em}
-.job .meta{color:#64748B;font-size:12px}
-.row{display:flex;align-items:center;gap:8px;margin-top:8px}
-.chip{font:11px 'JetBrains Mono',monospace;background:#F1F5F9;border:1px solid #E2E8F0;border-radius:99px;padding:2px 8px}
-.score{margin-left:auto;font:11px 'JetBrains Mono',monospace;color:#0F172A}
-.score b{font-size:15px}
-#cta{border:0;border-radius:8px;padding:12px;font-size:15px;font-weight:700;cursor:pointer;background:linear-gradient(180deg,#10B981,#059669);color:#fff;width:100%}
-#cta:disabled{opacity:.6;cursor:wait}
-#cta.blocked{background:#fff;color:#D97706;border:1px solid #F59E0B}
-#needBody label{font-size:12px;display:grid;gap:4px}
-#needBody input{border:1px solid #E2E8F0;border-radius:6px;padding:7px 9px;font-size:13px}
-#needBody .tag{font:10px 'JetBrains Mono',monospace;color:#64748B}
-#needSave{border:1px solid #E2E8F0;background:#fff;border-radius:8px;padding:9px 12px;cursor:pointer}
-#needRetry{border:0;border-radius:8px;padding:9px 12px;cursor:pointer;background:#0F172A;color:#fff;font-weight:600}
-#steps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;font-size:12px}
-#steps li{display:flex;gap:8px;align-items:center;color:#94A3B8}
-#steps li.done{color:#059669}
-#steps li.act{color:#2563EB}
-.sec{font-size:12px;font-weight:700;display:flex;justify-content:space-between;align-items:center}
-.sec a{font-weight:400;color:#64748B;text-decoration:none}
+h2{margin:0 0 2px;font-size:15px;letter-spacing:-.01em}
 .muted{color:#64748B;font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font:11px 'JetBrains Mono',monospace;border:1px solid #E2E8F0;border-radius:99px;padding:2px 8px;background:#F8FAFC}
+.chip.auto{color:#059669;border-color:#A7F3D0}
+.chip.need{color:#B45309;border-color:#FDE68A;background:#FFFBEB}
+.chip.sens{color:#7C3AED;border-color:#DDD6FE}
+.chip.manual{color:#64748B}
+#cta{border:0;border-radius:8px;padding:12px;font-size:15px;font-weight:700;cursor:pointer;background:linear-gradient(180deg,#10B981,#059669);color:#fff;width:100%}
+#cta:disabled{opacity:.5;cursor:default}
+#cta.secondary{background:#fff;color:#0F172A;border:1px solid #E2E8F0}
 #verdict{font-size:12px;white-space:pre-wrap}
-.err{color:#D97706}
-.ok{color:#059669}
-footer{padding:8px 14px 12px;font:11px 'JetBrains Mono',monospace;color:#94A3B8;display:flex;justify-content:space-between}
-footer a{color:#64748B}
-#cmd{font:11px 'JetBrains Mono',monospace;background:#0F172A;color:#E2E8F0;border-radius:6px;padding:8px;word-break:break-all}
-#copy{border:1px solid #E2E8F0;background:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:12px}
+.ok{color:#059669}.err{color:#B45309}
+#needCard{display:none}
+#needBody{display:grid;gap:10px;margin-top:10px;max-height:260px;overflow-y:auto}
+#needBody label{display:grid;gap:4px;font-size:12px}
+#needBody .tag{font:10px 'JetBrains Mono',monospace;color:#64748B}
+#needBody input{border:1px solid #E2E8F0;border-radius:6px;padding:7px 9px;font-size:13px;width:100%}
+#needBody input:focus{outline:1px solid #2563EB;border-color:#2563EB}
+#needBody .manual{color:#64748B;font-size:12px;padding:6px 0;border-top:1px dashed #E2E8F0}
+.row{display:flex;gap:8px;margin-top:10px}
+#needSave{border:0;border-radius:8px;padding:9px 12px;cursor:pointer;background:#0F172A;color:#fff;font-weight:600;flex:1}
+footer{padding:4px 14px 12px;font:11px 'JetBrains Mono',monospace;color:#94A3B8;display:flex;justify-content:space-between}
+footer a{color:#64748B;text-decoration:none}
 </style></head><body>
 <header>
   <span class="logo">A</span><b>ApplyX</b>
-  <span class="ready"><span class="dot"></span>Agent Ready</span>
+  <span class="ready"><span class="dot"></span>Ready</span>
   <button class="gear" id="gear" title="Open dashboard">⚙</button>
 </header>
 <main>
-  <div class="card job">
-    <div id="jobEmpty" class="muted">Open a job / application page, then analyze.</div>
-    <div id="jobCard" style="display:none">
-      <h2 id="jTitle">—</h2>
-      <div class="meta" id="jMeta">—</div>
-      <div class="row"><span class="chip" id="jPlat">generic</span><span class="score"><b id="jScore">—</b> match</span></div>
-      <div class="row muted">Resume: <b id="jResume" style="color:#090D16">—</b></div>
+  <div class="card">
+    <h2 id="formTitle">Reading this page…</h2>
+    <div class="muted" id="formMeta">Looking for form fields</div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <button id="cta" disabled>Autofill this form</button>
+  <div class="card" id="needCard">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b>Needs you</b><span class="muted" id="needCount"></span>
     </div>
+    <div class="muted" style="margin-top:2px">I never guess. Type a value once — I learn it for next time.</div>
+    <div id="needBody"></div>
+    <div class="row"><button id="needSave">Save &amp; fill</button></div>
+    <div class="muted" id="needMsg" style="margin-top:8px"></div>
   </div>
-  <button id="cta">Analyze this page</button>
-  <ul id="steps" style="display:none">
-    <li id="s-job">○ Job identified</li>
-    <li id="s-resume">○ Resume selected</li>
-    <li id="s-fields">○ Details mapped</li>
-    <li id="s-valid">○ Validation</li>
-    <li id="s-sub">○ Submission</li>
-  </ul>
-  <div class="card">
-    <div class="sec">Your Autofill Information <a href="#" id="openProfile">profile →</a></div>
-    <div class="muted" id="profLine">—</div>
-  </div>
-  <div class="card">
-    <div class="sec">Upload Resume <a href="#" id="openResumes">library →</a></div>
-    <div class="muted" id="resLine">—</div>
-  </div>
-  <div class="card" id="needCard" style="display:none">
-    <div class="sec">Needs you — nothing submitted</div>
-    <div id="needBody" style="display:grid;gap:8px;margin-top:8px"></div>
-    <div class="row"><button id="needSave">Save my input</button><button id="needRetry" className="primary">Retry application</button></div>
-    <div class="muted" id="needMsg"></div>
-  </div>
-  <div class="card"><div id="verdict" class="muted">Idle.</div></div>
+  <div class="card"><div id="verdict" class="muted">Reading form…</div></div>
 </main>
-<footer><span id="cost">0 AI calls · deterministic</span><a href="#" id="openDash">dashboard →</a></footer>
+<footer><span id="cost">0 guesses · trusted data only</span><a href="#" id="openDash">dashboard →</a></footer>
 <script src="popup.js"></script>
 </body></html>
