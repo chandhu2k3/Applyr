@@ -100,7 +100,7 @@ async function loadPlan() {
     }
     $("formTitle").textContent = ext.title || "Untitled page";
     $("formMeta").textContent = `${fields.length} field${fields.length > 1 ? "s" : ""} found · ${new URL(ext.url).hostname}`;
-    plan = await api("/forms/plan", { url: ext.url, title: ext.title, fields });
+    plan = (await api("/forms/plan", { url: ext.url, title: ext.title, fields })).plan;
     failed.clear();
     render();
     setVerdict("Review the fields above, then <b>Autofill</b>. I only fill fields I can answer from your profile or approved answers.");
@@ -110,7 +110,9 @@ async function loadPlan() {
       ? "Reload this page (Ctrl+R), then click ApplyX again — the page was open before the extension was installed/reloaded."
       : /Cannot access a chrome|chrome:\/\//i.test(raw)
         ? "Chrome blocks extensions on this page. Open a normal website (http/https) and try again."
-        : `Could not reach the dashboard at localhost:3000 — start the engine with <code>npm run dev</code>, then retry. (${esc(raw)})`;
+        : /Failed to fetch|NetworkError|Load failed|ERR_CONNECTION_REFUSED/i.test(raw)
+          ? `Could not reach the dashboard at localhost:3000 — start the engine with <code>npm run dev</code>, then retry. (${esc(raw)})`
+          : `Could not analyze this form: ${esc(raw)}`;
     $("formTitle").textContent = "Couldn't read this page";
     $("formMeta").textContent = "";
     $("chips").innerHTML = "";
@@ -170,7 +172,7 @@ async function saveAndFill() {
     }
     msg.textContent = `Saved ${saved} answer${saved > 1 ? "s" : ""}. Re-checking the form…`;
     // Re-plan with the same fields (values now come from profile / answer bank).
-    plan = await api("/forms/plan", { url: pageInfo.url, title: pageInfo.title, fields });
+    plan = (await api("/forms/plan", { url: pageInfo.url, title: pageInfo.title, fields })).plan;
     failed.clear();
     render();
     const toFill = plan.items.filter((it) => it.value !== null && it.source !== "manual" && needsItems().some((n) => n.id === it.id));
@@ -199,8 +201,15 @@ $("needSave").onclick = saveAndFill;
 
 (async function init() {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    tabId = tab.id;
+    // Debug/test seam: popup.html?tabId=123 drives a specific tab.
+    // Real action-popup URLs have no query string.
+    const forced = new URLSearchParams(location.search).get("tabId");
+    if (forced) {
+      tabId = Number(forced);
+    } else {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      tabId = tab.id;
+    }
     await loadPlan();
   } catch (e) {
     setVerdict(`Couldn't connect to this tab: ${esc(String(e?.message || e))}`, "err");
