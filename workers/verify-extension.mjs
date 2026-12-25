@@ -60,7 +60,18 @@ async function main() {
 
     console.log("POPUP_ERRORS:", errors.length ? errors.join(" | ") : "none");
 
-    // Clean up the learned test answer.
+    // Learn-by-typing path: user edits a flagged field directly on the page →
+    // content script → background service worker → /api/forms/learn.
+    const about = formPage.getByLabel(/tell us about yourself/i);
+    await about.fill("I build things with React.");
+    await about.dispatchEvent("change");
+    await formPage.waitForTimeout(1500);
+    const answersBg = await (await fetch("http://localhost:3000/api/answers")).json();
+    const bgLearned = answersBg.answers.find((a) => /tell us about yourself/i.test(a.pattern));
+    console.log("BG_LEARNED:", bgLearned ? bgLearned.answer : "MISSING");
+    if (bgLearned) await fetch(`http://localhost:3000/api/answers?id=${bgLearned.id}`, { method: "DELETE" });
+
+    // Clean up the popup-learned test answer.
     const answers = await (await fetch("http://localhost:3000/api/answers")).json();
     const dino = answers.answers.find((a) => /dinosaur/i.test(a.pattern));
     if (dino) {

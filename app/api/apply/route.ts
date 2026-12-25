@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { runApplyPipeline } from "@/lib/apply/pipeline";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -7,16 +6,20 @@ export const maxDuration = 300;
 // POST { url, headed?, dryRun? } → starts the pipeline WITHOUT awaiting the
 // browser work (local dev server stays alive; Vercel can't run Playwright).
 // Returns { runId } immediately; poll GET /api/runs for the verdict.
+// Playwright is imported lazily so Vercel's hosted bundle never pulls it in.
 export async function POST(req: Request) {
   if (process.env.VERCEL) {
-    return NextResponse.json({ error: "Browser apply runs on your local dashboard only (npm run dev). Vercel can't drive Playwright." }, { status: 501 });
+    return NextResponse.json({ error: "Browser apply runs on your local dashboard only (npm run dev). Vercel can't drive Playwright. Extension autofill works hosted." }, { status: 501 });
   }
   const body = await req.json().catch(() => ({}));
   const url = String(body.url ?? "");
   if (!url.startsWith("http")) {
     return NextResponse.json({ error: "url (http…) required" }, { status: 400 });
   }
-  const { getStore } = await import("@/lib/db");
+  const [{ getStore }, { runApplyPipeline }] = await Promise.all([
+    import("@/lib/db"),
+    import("@/lib/apply/pipeline"),
+  ]);
   const store = await getStore();
   const run = await store.createRun({ status: "running", stage: "queued", jobTitle: url, applicationId: null, aiCalls: 0 });
 

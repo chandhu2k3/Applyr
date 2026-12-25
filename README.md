@@ -34,6 +34,22 @@
 ## Tests
 `npm test` → unit (65) · `npm run test:browser` → Playwright e2e (8, includes the React-controlled generic form + extension engine + mock ATS flows). `npm run build`, `npm run typecheck`.
 
+## Deploying (Vercel + Supabase, free tier) — use it without your laptop running
+
+Hosted deployment covers **extension autofill, dashboard, profile, answer bank, policies, tracking and logs**. The Playwright job-application runner (`/api/apply`, `npm run apply:local`) stays local — Vercel serverless cannot drive a browser; hosted `/api/apply` returns 501 by design.
+
+1. **Supabase (data)** — create a free project → SQL Editor → run `supabase/migrations/0001_init.sql` then `0002_profile_extras.sql` → Settings → API: copy Project URL, anon key, service_role key. Storage → new **private** bucket named `resumes`.
+2. **Vercel** — Add New Project → import the GitHub repo (Next.js auto-detected) → Environment Variables:
+   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (switches the store to Supabase)
+   - `STORAGE_PROVIDER=supabase`, `SUPABASE_STORAGE_BUCKET=resumes` (resume files in Supabase Storage, not the ephemeral serverless disk)
+   - `APPLYX_API_KEY=<a long random string>` (recommended — protects your personal data on the public URL)
+   - Optional local AI host if you use one: `OLLAMA_MODEL` / `OPENAI_API_KEY` (skip for ₹0 deterministic mode)
+   Deploy → note `https://<project>.vercel.app`.
+3. **Open the dashboard once** at `https://<project>.vercel.app/dashboard?key=<APPLYX_API_KEY>` — sets an access cookie. Every `/api/*` request still needs `x-applyx-key` (extension sends it).
+4. **Point the extension at it** — `chrome://extensions` → reload ApplyX → click the endpoint in the popup footer (shows `localhost:3000`) → enter `https://<project>.vercel.app` + the API key → **Save & reconnect**. Now it works even when your local server is off.
+
+> Security model: single-user. `APPLYX_API_KEY` is the only gate; use a long random value, keep the Vercel URL private, rotate the key in Vercel env if leaked. Profile/answer data lives in your Supabase project.
+
 ## Run (₹0 dev)
 1. Copy `.env.example` → `.env` (Supabase optional — file store `data/` is the default; set Supabase + service key for hosted persistence).
 2. `npm install`, `npm run dev` → http://localhost:3000

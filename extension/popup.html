@@ -31,8 +31,16 @@ h2{margin:0 0 2px;font-size:15px;letter-spacing:-.01em}
 #needBody .manual{color:#64748B;font-size:12px;padding:6px 0;border-top:1px dashed #E2E8F0}
 .row{display:flex;gap:8px;margin-top:10px}
 #needSave{border:0;border-radius:8px;padding:9px 12px;cursor:pointer;background:#0F172A;color:#fff;font-weight:600;flex:1}
-footer{padding:4px 14px 12px;font:11px 'JetBrains Mono',monospace;color:#94A3B8;display:flex;justify-content:space-between}
+footer{padding:4px 14px 12px;font:11px 'JetBrains Mono',monospace;color:#94A3B8;display:flex;justify-content:space-between;align-items:center;gap:8px}
 footer a{color:#64748B;text-decoration:none}
+.foot-right{display:flex;align-items:center;gap:10px}
+#endpointBtn{border:0;background:none;padding:0;font:inherit;color:#64748B;cursor:pointer;text-decoration:underline;text-underline-offset:2px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cfgCard{display:none}
+#cfgCard label{display:grid;gap:4px;font-size:12px;margin-top:8px}
+#cfgCard input{border:1px solid #E2E8F0;border-radius:6px;padding:7px 9px;font-size:12px;width:100%;font-family:'JetBrains Mono',monospace}
+#cfgCard input:focus{outline:1px solid #2563EB;border-color:#2563EB}
+#cfgSave{border:0;border-radius:8px;padding:8px 12px;cursor:pointer;background:#0F172A;color:#fff;font-weight:600}
+#cfgCancel{border:1px solid #E2E8F0;border-radius:8px;padding:8px 12px;cursor:pointer;background:#fff}
 </style></head><body>
 <header>
   <span class="logo">A</span><b>ApplyX</b>
@@ -40,6 +48,20 @@ footer a{color:#64748B;text-decoration:none}
   <button class="gear" id="gear" title="Open dashboard">⚙</button>
 </header>
 <main>
+  <div class="card" id="cfgCard">
+    <b>Server</b>
+    <label>Dashboard URL
+      <input id="cfgBase" placeholder="https://your-app.vercel.app" spellcheck="false" />
+    </label>
+    <label>API key <span class="muted" style="font-weight:400">(only if APPLYX_API_KEY is set on the server)</span>
+      <input id="cfgKey" type="password" placeholder="optional" spellcheck="false" autocomplete="off" />
+    </label>
+    <div class="row">
+      <button id="cfgSave">Save &amp; reconnect</button>
+      <button id="cfgCancel">Cancel</button>
+    </div>
+    <div class="muted" id="cfgMsg" style="margin-top:8px"></div>
+  </div>
   <div class="card">
     <h2 id="formTitle">Reading this page…</h2>
     <div class="muted" id="formMeta">Looking for form fields</div>
@@ -57,6 +79,6 @@ footer a{color:#64748B;text-decoration:none}
   </div>
   <div class="card"><div id="verdict" class="muted">Reading form…</div></div>
 </main>
-<footer><span id="cost">0 guesses · trusted data only</span><a href="#" id="openDash">dashboard →</a></footer>
+<footer><span id="cost">0 guesses · trusted data only</span><span class="foot-right"><button id="endpointBtn" title="Change server (local or hosted)">localhost:3000</button><a href="#" id="openDash">dashboard →</a></span></footer>
 <script src="popup.js"></script>
 </body></html>

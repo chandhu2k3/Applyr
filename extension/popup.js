@@ -3,24 +3,76 @@
 // → anything unfilled is "Needs you" → user answers → POST /api/forms/learn
 // → re-plan → fill. Every answer the user types on a flagged page field is
 // learned via the background worker too.
-const API = "http://localhost:3000/api";
+const DEFAULT_BASE = "http://localhost:3000";
 const $ = (id) => document.getElementById(id);
 
+let baseUrl = DEFAULT_BASE;
+let apiKey = "";
 let tabId = null;
 let fields = [];
 let pageInfo = { url: "", title: "" };
 let plan = null;
 let failed = new Map();
 
-function openDash(path = "") {
-  chrome.tabs.create({ url: `http://localhost:3000${path}` });
+function serverBase() {
+  return (baseUrl || DEFAULT_BASE).replace(/\/+$/, "");
 }
-$("gear").onclick = () => openDash("/profile");
+
+function renderEndpoint() {
+  $("endpointBtn").textContent = serverBase().replace(/^https?:\/\//, "");
+  $("endpointBtn").title = `Server: ${serverBase()} — click to change`;
+}
+
+async function loadConfig() {
+  try {
+    const cfg = await chrome.storage.local.get({ apiBase: DEFAULT_BASE, apiKey: "" });
+    baseUrl = String(cfg.apiBase || DEFAULT_BASE);
+    apiKey = String(cfg.apiKey || "");
+  } catch {
+    baseUrl = DEFAULT_BASE;
+    apiKey = "";
+  }
+  renderEndpoint();
+}
+
+function openDash(path = "") {
+  const key = apiKey ? `?key=${encodeURIComponent(apiKey)}` : "";
+  chrome.tabs.create({ url: `${serverBase()}${path}${key}` });
+}
+$("gear").onclick = () => openDash("/settings");
 $("openDash").onclick = (e) => { e.preventDefault(); openDash(); };
 
+$("endpointBtn").onclick = () => {
+  $("cfgBase").value = serverBase();
+  $("cfgKey").value = apiKey;
+  $("cfgMsg").textContent = "";
+  $("cfgCard").style.display = "block";
+};
+$("cfgCancel").onclick = () => { $("cfgCard").style.display = "none"; };
+$("cfgSave").onclick = async () => {
+  baseUrl = $("cfgBase").value.trim() || DEFAULT_BASE;
+  apiKey = $("cfgKey").value.trim();
+  try {
+    await chrome.storage.local.set({ apiBase: baseUrl, apiKey });
+  } catch { /* storage unavailable in tests */ }
+  renderEndpoint();
+  $("cfgMsg").textContent = "Saved — reconnecting…";
+  await loadPlan();
+  if ($("cfgMsg").textContent === "Saved — reconnecting…") $("cfgMsg").textContent = "Saved.";
+};
+
 async function api(path, body) {
-  const r = await fetch(`${API}${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const headers = {
+    ...(body ? { "content-type": "application/json" } : {}),
+    ...(apiKey ? { "x-applyx-key": apiKey } : {}),
+  };
+  const r = await fetch(`${serverBase()}/api${path}`, {
+    method: body ? "POST" : "GET",
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
   const d = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error("Unauthorized — add the API key under server settings (click the endpoint in the footer).");
   if (!r.ok || d.ok === false) throw new Error(d.error || `dashboard error ${r.status}`);
   return d;
 }
@@ -120,7 +172,7 @@ async function loadPlan() {
       : /Cannot access a chrome|chrome:\/\//i.test(raw)
         ? "Chrome blocks extensions on this page. Open a normal website (http/https) and try again."
         : /Failed to fetch|NetworkError|Load failed|ERR_CONNECTION_REFUSED/i.test(raw)
-          ? `Could not reach the dashboard at localhost:3000 — start the engine with <code>npm run dev</code>, then retry. (${esc(raw)})`
+          ? `Could not reach the server at ${esc(serverBase())} — if local, run <code>npm run dev</code>; if hosted, set the URL via the endpoint in the footer. (${esc(raw)})`
           : `Could not analyze this form: ${esc(raw)}`;
     $("formTitle").textContent = "Couldn't read this page";
     $("formMeta").textContent = "";
@@ -211,6 +263,7 @@ $("needSave").onclick = saveAndFill;
 
 (async function init() {
   try {
+    await loadConfig();
     // Debug/test seam: popup.html?tabId=123 drives a specific tab.
     // Real action-popup URLs have no query string.
     const forced = new URLSearchParams(location.search).get("tabId");
